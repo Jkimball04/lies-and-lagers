@@ -49,6 +49,7 @@ async function start() {
   document.addEventListener("input", onInput);
   document.addEventListener("change", onInput); // some browsers leave out "input" for menus and tick boxes
   document.addEventListener("submit", onSubmit);
+  document.addEventListener("error", onPictureError, true); // (errors don't bubble up, so catch them on the way down)
   watchForCovers($("#main"), addCover);
 
   if (param("new") === null && canResume(lastGame, mode)) draw($("#main"), resumeHTML(lastGame));
@@ -387,6 +388,13 @@ function onInput({ target }) {
   if (sitout) ui.draft.sitOut = Array.from(document.querySelectorAll("[data-sitout]:checked"), box => box.dataset.sitout);
   else if (field === "category") chooseCategory(target.value);
   else if (field) ui.draft[field] = target.value;
+}
+
+// Wikimedia can take a picture down at any time. When the dealt prompt's picture won't load, deal another in its place.
+function onPictureError({ target }) {
+  if (!ui.draft?.deckId || !target.matches(".draft img")) return;
+  ACTIONS.swap();
+  toast("That picture wouldn't load, so here's a different prompt.");
 }
 
 // The only form on the page is the Wikipedia search.

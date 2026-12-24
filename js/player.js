@@ -3,8 +3,8 @@
 // those are for the TV and the host.
 
 import {
-  cleanName, draw, esc, keepAwake, listNames, logoHTML, MAX_ANSWER, MAX_NAME, netMode, oneTo, ordinal, pageUrl, param, plural,
-  rulesHTML, session, storage, throttled,
+  cleanName, draw, esc, keepAwake, LIE_POINTS, listNames, logoHTML, MAX_ANSWER, MAX_NAME, netMode, oneTo, ordinal, pageUrl,
+  param, plural, rulesHTML, session, storage, throttled, TRUTH_POINTS,
 } from "./common.js";
 import { clientNet } from "./net.js";
 
@@ -197,10 +197,10 @@ const PAGES = {
   reveal() {
     const { points, wroteTrue, pickedTrue, fooledBy, fooled } = view.result;
     const lines = [
-      wroteTrue && "You wrote the true answer! <b>+1</b>",
-      pickedTrue && "You picked the true answer! <b>+1</b>",
+      wroteTrue && `You wrote the true answer! <b>+${TRUTH_POINTS}</b>`,
+      pickedTrue && `You picked the true answer! <b>+${TRUTH_POINTS}</b>`,
       fooledBy && `You fell for ${esc(fooledBy)}'s answer.`,
-      fooled.length && `You fooled ${esc(listNames(fooled))}! <b>+${fooled.length}</b>`,
+      fooled.length && `You fooled ${esc(listNames(fooled))}! <b>+${fooled.length * LIE_POINTS}</b>`,
     ].filter(Boolean);
     return `${caseTab()}<div class="phdelta ${points ? "" : "zero"}">${points ? `+${points}` : 0}</div>
       <p class="label">Points this round</p>

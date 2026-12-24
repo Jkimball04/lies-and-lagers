@@ -1,7 +1,7 @@
 // The game itself: who's playing, the rounds, the rules and the points. Nothing in here touches the page or the phones;
 // host.js does that.
 
-import { joinUrl, MAX_ANSWER, randomText, uid } from "./common.js";
+import { joinUrl, LIE_POINTS, MAX_ANSWER, randomText, TRUTH_POINTS, uid } from "./common.js";
 import { categoryById, deal, markSeen, promptById } from "./deck.js";
 
 const FORMAT = 2;                              // goes up when the saved game below changes shape, so old ones aren't loaded
@@ -85,7 +85,7 @@ const isIn = entry => entry.submitted || entry.correct;
 export const hasAnswered = pid => isIn(game.round.entries[pid]);
 export const allAnswered = () => game.round.inRound.every(hasAnswered);
 
-// Anyone who wrote the true answer has their point already, so they don't vote.
+// Anyone who wrote the true answer has their points already, so they don't vote.
 export const voters = () => game.round.inRound.filter(pid => !game.round.entries[pid].correct);
 export const nonVoters = () => game.round.inRound.filter(pid => game.round.entries[pid].correct);
 export const hasVoted = pid => game.round.votes[pid].skipped || game.round.votes[pid].n !== null;
@@ -212,11 +212,12 @@ export function setSkipped(pid, skipped) {
 
 export function confirmVotes() {
   const { round, players } = game;
-  const give = pid => { round.points[pid] = (round.points[pid] || 0) + 1; };
-  nonVoters().forEach(give); // they wrote the true answer
+  const give = (pid, points) => { round.points[pid] = (round.points[pid] || 0) + points; };
+  for (const pid of nonVoters()) give(pid, TRUTH_POINTS); // they wrote the true answer
   for (const pid of voters()) {
     const pick = pickOf(pid);
-    if (pick) give(pick.isTrue ? pid : pick.author); // found the truth, or was fooled by somebody's fake
+    if (pick?.isTrue) give(pid, TRUTH_POINTS);
+    else if (pick) give(pick.author, LIE_POINTS);
   }
   for (const [pid, points] of Object.entries(round.points)) players[pid].score += points;
   goTo("novotes");

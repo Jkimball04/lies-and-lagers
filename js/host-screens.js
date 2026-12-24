@@ -3,7 +3,9 @@
 //
 // `ui` is what's open on the host's page but isn't part of the game: see host.js.
 
-import { esc, joinUrl, listNames, logoHTML, markerHTML, pictureHTML, plural, qrSVG, rulesHTML } from "./common.js";
+import {
+  esc, joinUrl, listNames, logoHTML, markerHTML, pictureHTML, plural, qrSVG, rulesHTML, TRUTH_POINTS,
+} from "./common.js";
 import { allCategories, promptsLeft } from "./deck.js";
 import {
   allAnswered, categoryName, everyone, game, hasAnswered, hasVoted, isLastRound, nameOf, nonVoters, pickersOf, roundIsOn,
@@ -118,7 +120,8 @@ function rules() {
       <ul class="tips">
         <li>Picture questions have two parts, like who it is <i>and</i> what they're known for. Answer both.</li>
         <li>Spelling doesn't matter. Answers never go up on the screen before the vote, and you read them all out in your own words.</li>
-        <li>Anyone who writes the real answer gets a point and skips the vote. You mark it correct while they're writing.</li>
+        <li>Anyone who writes the real answer gets ${plural(TRUTH_POINTS, "point")} and skips the vote.
+          You mark it correct while they're writing.</li>
         <li>Phones only show the answer box and, for voting, the answer numbers. Everything else is on the TV.</li>
       </ul></div>
     <div class="actions"><button class="btn ghost" data-act="back-lobby">◀ Back to the lobby</button>

@@ -2,6 +2,8 @@
 
 export const MAX_NAME = 16;    // letters in a player's name
 export const MAX_ANSWER = 160; // letters in an answer
+export const TRUTH_POINTS = 2; // for picking the true answer, or writing it yourself
+export const LIE_POINTS = 1;   // for each player your fake fools
 
 // ---------------------------------------------------------------- words
 
@@ -155,7 +157,7 @@ const RULES = [
   ["Make up an answer that sounds true", "Type it on your phone. The goal is to fool everyone."],
   ["The host reads out every answer", "Everyone's fakes plus the real one, all mixed up."],
   ["Vote for the one you think is true", "Tap its number on your phone."],
-  ["Score points", "1 for picking the true answer, and 1 for every player who falls for your fake."],
+  ["Score points", `${TRUTH_POINTS} for picking the true answer, and ${LIE_POINTS} for every player who falls for your fake.`],
 ];
 
 export const rulesHTML = (cls = "rules-list") => `<ol class="${cls}">${RULES.map(([step, detail], i) =>

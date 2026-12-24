@@ -2,7 +2,7 @@
 // same laptop) sends a `view`, made by tvView in game.js, and this page shows it.
 
 import {
-  draw, esc, keepAwake, listNames, logoHTML, markerHTML, oneTo, param, pictureHTML, plural, qrSVG, rulesHTML,
+  draw, esc, keepAwake, listNames, logoHTML, markerHTML, oneTo, param, pictureHTML, plural, qrSVG, rulesHTML, TRUTH_POINTS,
 } from "./common.js";
 import { tvChannel } from "./net.js";
 
@@ -139,7 +139,7 @@ function reveal(view) {
   }).join("");
   return `${caseBar(view)}<div class="tvbody"><div class="tvreveal ${twoColumns ? "two" : ""}">${exhibit}
     <div data-size="${count <= 5 ? 1 : count <= 7 || twoColumns ? .88 : .76}"><ol class="verdict">${rows}</ol><div class="tvrevfoot">
-      ${wroteTrue.length ? `<p class="tvsub">${esc(listNames(wroteTrue))} wrote the true answer! +1</p>` : ""}
+      ${wroteTrue.length ? `<p class="tvsub">${esc(listNames(wroteTrue))} wrote the true answer! +${TRUTH_POINTS}</p>` : ""}
       ${points.map(({ name, n }) => `<span class="ptsticker"><b>+${n}</b>${esc(name)}</span>`).join("")}</div></div></div></div>`;
 }
 

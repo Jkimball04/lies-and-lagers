@@ -1,223 +1,240 @@
-// How the host's laptop and the players' phones talk to each other.
+// How the host's laptop, the TV and the players' phones talk to each other.
 //
-// "peer" (normal): the host's browser registers the room with the free PeerJS
-//   matchmaking service; phones find it by room code and then connect directly.
-// "local" (testing): every page is a tab in the same browser, talking over a
-//   BroadcastChannel. Used to test the game without real phones.
+// "peer" (normal): the host's browser signs its room code up with PeerJS, a free matchmaking service. Phones look the
+//   code up there, then connect straight to the laptop. After that, the service isn't needed.
+// "local" (testing): every page is a tab in the same browser, talking over a BroadcastChannel.
 //
-// The TV window always talks to the host window over a BroadcastChannel,
-// because both are on the same laptop.
+// The TV window always uses a BroadcastChannel, because it's on the host's own laptop.
+//
+// Both sides are given functions to call as things happen:
+//   onStatus(status)          "online", "reconnecting", "waiting-for-code", "no-host" or "no-library"
+//   onMessage(...)            the host gets (cid, message), where cid is the id of that phone's connection
+//   onDisconnect(cid)         host only: a phone has gone
+//   onOpen()                  phone only: through to the host (each time, so it can say hello again)
 
 import { uid } from "./common.js";
 
-const peerIdFor = room => "lieslagers-" + room.toLowerCase();
+const SILENCE = 13000; // the host says "ping" every 4 seconds; after this long with nothing, a phone assumes it's cut off
 
-export function hostNet(room, mode, h) {
-  return mode === "local" ? localHost(room, h) : peerHost(room, h);
-}
+const peerIdFor = room => `lieslagers-${room.toLowerCase()}`;
 
-export function clientNet(room, mode, h) {
-  return mode === "local" ? localClient(room, h) : peerClient(room, h);
-}
+export const hostNet = (room, mode, on) => (mode === "local" ? localHost(room, on) : peerHost(room, on));
+export const clientNet = (room, mode, on) => (mode === "local" ? localClient(room, on) : peerClient(room, on));
+export const tvChannel = room => new BroadcastChannel(`ll-tv-${room}`);
 
-export function tvChannel(room) {
-  return new BroadcastChannel("ll-tv-" + room);
-}
+// ---------------------------------------------------------------- PeerJS: the host's side
 
-// ---------------------------------------------------------------- PeerJS: host side
+function peerHost(room, { onMessage, onDisconnect, onStatus }) {
+  const conns = new Map(); // connection id -> connection
+  let peer = null;
+  let timer = null;
+  let closed = false;
 
-function peerHost(room, h) {
-  const conns = new Map();
-  let peer = null, closed = false, retry = null;
-  const status = s => h.onStatus && h.onStatus(s);
+  const later = (fn, ms) => {
+    clearTimeout(timer);
+    if (!closed) timer = setTimeout(fn, ms);
+  };
 
-  function start() {
-    if (closed) return;
-    status("starting");
-    peer = new window.Peer(peerIdFor(room), { debug: 1 });
-    peer.on("open", () => status("online"));
-    peer.on("connection", conn => {
-      conn.on("open", () => { conns.set(conn.connectionId, conn); h.onConnect(conn.connectionId); });
-      conn.on("data", d => h.onMessage(conn.connectionId, d));
-      const gone = () => { if (conns.delete(conn.connectionId)) h.onDisconnect(conn.connectionId); };
+  function signUp() {
+    if (!window.Peer) return onStatus("no-library");
+    let trouble = "reconnecting";
+    const me = peer = new window.Peer(peerIdFor(room), { debug: 1 });
+    me.on("open", () => {
+      trouble = "reconnecting";
+      onStatus("online");
+    });
+    me.on("connection", conn => {
+      const cid = conn.connectionId;
+      const gone = () => { if (conns.delete(cid)) onDisconnect(cid); };
+      conn.on("open", () => conns.set(cid, conn));
+      conn.on("data", message => onMessage(cid, message));
       conn.on("close", gone);
       conn.on("error", gone);
     });
-    peer.on("disconnected", () => {
-      // Lost the matchmaking server; existing players stay connected. Re-register so new ones can join.
-      status("reconnecting");
-      setTimeout(() => { if (!closed && peer && !peer.destroyed) peer.reconnect(); }, 2000);
+    // After this page reloads, the service can take a moment to let go of the room code.
+    me.on("error", err => { if (err.type === "unavailable-id") trouble = "waiting-for-code"; });
+    // Cut off from the service. Players who are in stay connected, so just sign up again to let new ones in.
+    me.on("disconnected", () => {
+      if (!closed) onStatus(trouble);
+      later(() => me.reconnect(), 2000);
     });
-    peer.on("error", err => {
-      if (err.type === "unavailable-id") {
-        // The room code is still held from a moment ago (e.g. the host page was reloaded). Try again shortly.
-        status("waiting-for-code");
-        restart(3000);
-      } else if (peer && peer.destroyed) {
-        status("reconnecting");
-        restart(3000);
-      } else if (["network", "server-error", "socket-error", "socket-closed"].includes(err.type)) {
-        status("reconnecting");
-      } else {
-        console.warn("PeerJS:", err.type, err);
-      }
-    });
+    // PeerJS gives up for good if the very first sign-up fails. Start afresh.
+    me.on("close", () => later(signUp, 3000));
   }
 
-  function restart(ms) {
-    clearTimeout(retry);
-    retry = setTimeout(() => { try { peer && peer.destroy(); } catch { /* ignore */ } start(); }, ms);
-  }
-
-  start();
+  signUp();
   return {
-    send(cid, msg) { const c = conns.get(cid); if (c && c.open) { try { c.send(msg); } catch { /* ignore */ } } },
-    drop(cid) { const c = conns.get(cid); if (c) { conns.delete(cid); try { c.close(); } catch { /* ignore */ } } },
-    close() { closed = true; clearTimeout(retry); try { peer && peer.destroy(); } catch { /* ignore */ } },
+    send(cid, message) {
+      const conn = conns.get(cid);
+      if (conn?.open) conn.send(message);
+    },
+    drop(cid) {
+      const conn = conns.get(cid);
+      conns.delete(cid);
+      conn?.close();
+    },
+    close() {
+      closed = true;
+      clearTimeout(timer);
+      peer?.destroy();
+    },
   };
 }
 
-// ---------------------------------------------------------------- PeerJS: phone side
+// ---------------------------------------------------------------- PeerJS: a phone's side
 
-function peerClient(room, h) {
-  let peer = null, conn = null, closed = false, timer = null, delay = 1000, lastSeen = 0;
-  const status = s => h.onStatus && h.onStatus(s);
+function peerClient(room, { onOpen, onMessage, onStatus }) {
+  let peer = null;
+  let conn = null;    // the connection to the host, or the latest try at one
+  let timer = null;
+  let delay = 1000;   // before the next try; it grows each time
+  let lastHeard = 0;
 
-  function ensurePeer() {
-    if (peer && !peer.destroyed) {
-      if (peer.disconnected) peer.reconnect();
-      else if (peer.open) connect();
-      return;
-    }
-    peer = new window.Peer({ debug: 1 });
-    peer.on("open", () => connect());
-    peer.on("error", err => {
-      status(err.type === "peer-unavailable" ? "no-host" : "reconnecting");
-      schedule();
-    });
-    peer.on("disconnected", () => {
-      if (!closed) setTimeout(() => { if (peer && !peer.destroyed && peer.disconnected) peer.reconnect(); }, 1000);
-    });
-  }
-
-  function connect() {
-    if (closed) return;
-    if (!peer || peer.destroyed || !peer.open) { ensurePeer(); return; }
-    if (conn) { const old = conn; conn = null; try { old.close(); } catch { /* ignore */ } }
-    status("connecting");
-    const c = peer.connect(peerIdFor(room), { reliable: true });
-    conn = c;
-    const giveUp = setTimeout(() => {
-      if (c === conn && !c.open) { conn = null; try { c.close(); } catch { /* ignore */ } schedule(); }
-    }, 9000);
-    c.on("open", () => {
-      clearTimeout(giveUp);
-      if (c !== conn) return;
-      delay = 1000;
-      lastSeen = Date.now();
-      status("online");
-      h.onOpen();
-    });
-    c.on("data", d => { if (c === conn) { lastSeen = Date.now(); h.onMessage(d); } });
-    const lost = () => {
-      if (c !== conn) return;
-      conn = null;
-      status("reconnecting");
-      h.onClose && h.onClose();
-      schedule();
-    };
-    c.on("close", lost);
-    c.on("error", lost);
-  }
-
-  function schedule() {
-    if (closed) return;
+  function retry() {
     clearTimeout(timer);
     timer = setTimeout(connect, delay);
     delay = Math.min(delay * 1.6, 8000);
   }
 
-  // The host pings every few seconds; if it goes quiet (phone was asleep), reconnect.
-  setInterval(() => {
-    if (conn && conn.open && Date.now() - lastSeen > 13000) {
-      const c = conn; conn = null;
-      try { c.close(); } catch { /* ignore */ }
-      status("reconnecting");
-      h.onClose && h.onClose();
-      schedule();
-    }
-  }, 3000);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && !(conn && conn.open)) { delay = 500; schedule(); }
-  });
+  function signUp() {
+    if (!window.Peer) return onStatus("no-library");
+    peer = new window.Peer({ debug: 1 });
+    peer.on("open", connect);
+    peer.on("error", err => {
+      if (conn?.open) return; // we're through to the host already, so the service doesn't matter
+      onStatus(err.type === "peer-unavailable" ? "no-host" : "reconnecting");
+      retry();
+    });
+  }
 
-  ensurePeer();
+  function connect() {
+    if (conn?.open) return;
+    if (!peer || peer.destroyed) return signUp();
+    if (peer.disconnected) return peer.reconnect(); // calls connect() again once it's open
+    if (!peer.open) return;                          // still signing up
+    conn?.close();
+    const mine = conn = peer.connect(peerIdFor(room), { reliable: true });
+    const tooLong = setTimeout(() => lose(mine), 9000);
+    mine.on("open", () => {
+      clearTimeout(tooLong);
+      delay = 1000;
+      lastHeard = Date.now();
+      onStatus("online");
+      onOpen();
+    });
+    mine.on("data", message => {
+      lastHeard = Date.now();
+      onMessage(message);
+    });
+    mine.on("close", () => lose(mine));
+    mine.on("error", () => lose(mine));
+  }
+
+  function lose(which) {
+    if (which !== conn) return; // an old one that's already been replaced
+    conn = null;
+    which.close();
+    onStatus("reconnecting");
+    retry();
+  }
+
+  // A connection can die without either end being told, say while the phone is asleep.
+  const checkUp = setInterval(() => { if (conn?.open && Date.now() - lastHeard > SILENCE) lose(conn); }, 3000);
+  const wakeUp = () => {
+    if (document.visibilityState !== "visible" || conn?.open) return;
+    delay = 500;
+    retry();
+  };
+  document.addEventListener("visibilitychange", wakeUp);
+
+  signUp();
   return {
-    send(msg) { if (conn && conn.open) { try { conn.send(msg); return true; } catch { /* ignore */ } } return false; },
-    close() { closed = true; clearTimeout(timer); try { peer && peer.destroy(); } catch { /* ignore */ } },
-    get connected() { return !!(conn && conn.open); },
+    // Returns false if there's no connection to send it on.
+    send(message) {
+      if (!conn?.open) return false;
+      conn.send(message);
+      return true;
+    },
+    close() {
+      clearTimeout(timer);
+      clearInterval(checkUp);
+      document.removeEventListener("visibilitychange", wakeUp);
+      conn = null;
+      peer?.destroy();
+    },
   };
 }
 
-// ---------------------------------------------------------------- Test mode: same-browser tabs
+// ---------------------------------------------------------------- Test mode: tabs in the same browser
 
-function localHost(room, h) {
-  const bc = new BroadcastChannel("ll-net-" + room);
+function localHost(room, { onMessage, onDisconnect, onStatus }) {
+  const channel = new BroadcastChannel(`ll-net-${room}`);
   const clients = new Set();
-  bc.onmessage = e => {
-    const m = e.data || {};
-    if (m.k === "connect") {
-      clients.add(m.cid);
-      bc.postMessage({ k: "accept", to: m.cid });
-      h.onConnect(m.cid);
-    } else if (m.k === "msg" && m.to === "host" && clients.has(m.from)) {
-      h.onMessage(m.from, m.msg);
-    } else if (m.k === "bye" && clients.delete(m.cid)) {
-      h.onDisconnect(m.cid);
+  channel.onmessage = ({ data }) => {
+    if (data.k === "connect") {
+      clients.add(data.cid);
+      channel.postMessage({ k: "accept", to: data.cid });
+    } else if (data.k === "msg" && clients.has(data.from)) {
+      onMessage(data.from, data.msg);
+    } else if (data.k === "bye" && clients.delete(data.cid)) {
+      onDisconnect(data.cid);
     }
   };
-  bc.postMessage({ k: "host-up" });
-  setTimeout(() => h.onStatus && h.onStatus("online"), 0);
+  channel.postMessage({ k: "host-up" });
+  setTimeout(() => onStatus("online"));
   return {
-    send(cid, msg) { if (clients.has(cid)) bc.postMessage({ k: "msg", to: cid, msg }); },
-    drop(cid) { if (clients.delete(cid)) bc.postMessage({ k: "msg", to: cid, msg: { t: "dropped" } }); },
-    close() { bc.close(); },
+    send(cid, msg) { if (clients.has(cid)) channel.postMessage({ k: "msg", to: cid, msg }); },
+    drop(cid) { if (clients.delete(cid)) channel.postMessage({ k: "dropped", to: cid }); },
+    close() { channel.close(); },
   };
 }
 
-function localClient(room, h) {
-  const bc = new BroadcastChannel("ll-net-" + room);
-  let cid = null, open = false, lastSeen = 0, closed = false;
-  const status = s => h.onStatus && h.onStatus(s);
-  const connect = () => {
-    if (closed) return;
-    cid = uid();
+function localClient(room, { onOpen, onMessage, onStatus }) {
+  const channel = new BroadcastChannel(`ll-net-${room}`);
+  let cid = null;
+  let open = false;
+  let lastHeard = 0;
+
+  function connect() {
     open = false;
-    status("connecting");
-    bc.postMessage({ k: "connect", cid });
-  };
-  bc.onmessage = e => {
-    const m = e.data || {};
-    if (m.k === "accept" && m.to === cid) {
-      open = true; lastSeen = Date.now(); status("online"); h.onOpen();
-    } else if (m.k === "msg" && m.to === cid) {
-      lastSeen = Date.now();
-      if (m.msg && m.msg.t === "dropped") { open = false; return; }
-      h.onMessage(m.msg);
-    } else if (m.k === "host-up") {
-      connect();
+    cid = uid();
+    channel.postMessage({ k: "connect", cid });
+  }
+
+  channel.onmessage = ({ data }) => {
+    if (data.k === "host-up") return connect();
+    if (data.to !== cid) return;
+    lastHeard = Date.now();
+    if (data.k === "accept") {
+      open = true;
+      onStatus("online");
+      onOpen();
+    } else if (data.k === "dropped") {
+      open = false;
+    } else {
+      onMessage(data.msg);
     }
   };
-  setInterval(() => {
-    if (closed) return;
-    if (open && Date.now() - lastSeen > 13000) { open = false; status("reconnecting"); h.onClose && h.onClose(); }
-    if (!open) connect();
+
+  const checkUp = setInterval(() => {
+    if (open && Date.now() - lastHeard < SILENCE) return;
+    onStatus(lastHeard ? "reconnecting" : "no-host");
+    connect();
   }, 4000);
-  addEventListener("pagehide", () => { if (cid) bc.postMessage({ k: "bye", cid }); });
+  const goodbye = () => channel.postMessage({ k: "bye", cid });
+  addEventListener("pagehide", goodbye);
+
   connect();
   return {
-    send(msg) { if (open) { bc.postMessage({ k: "msg", from: cid, to: "host", msg }); return true; } return false; },
-    close() { closed = true; if (cid) bc.postMessage({ k: "bye", cid }); bc.close(); },
-    get connected() { return open; },
+    send(msg) {
+      if (open) channel.postMessage({ k: "msg", from: cid, msg });
+      return open;
+    },
+    close() {
+      clearInterval(checkUp);
+      removeEventListener("pagehide", goodbye);
+      goodbye();
+      channel.close();
+    },
   };
 }

@@ -1,214 +1,259 @@
-// A player's phone: join, type an answer, tap a number to vote. It never shows pictures,
-// prompts or anyone else's answers; those are for the TV and the host.
+// A player's phone: join, type an answer, tap a number to vote. Each time something changes, the host sends a `view` (made
+// by playerView in game.js) and this page shows it. Questions, pictures and other people's answers are never on the phones:
+// those are for the TV and the host.
 
-import { esc, param, netMode, storage, session, keepAwake, cleanName, ordinal, listNames, pageUrl, rulesHTML, logoHTML } from "./common.js";
+import {
+  cleanName, draw, esc, keepAwake, listNames, logoHTML, MAX_ANSWER, MAX_NAME, netMode, oneTo, ordinal, pageUrl, param, plural,
+  rulesHTML, session, storage, throttled,
+} from "./common.js";
 import { clientNet } from "./net.js";
 
-const mode = netMode();
-const app = document.getElementById("app");
-let room = (param("room") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
-let name = storage.get("ll-name", "");
-let pid = room ? session.get("ll-pid-" + room) : null;
-let net = null, view = null, status = "", joined = false, renderedKey = "";
-let draft = "", draftTimer = null, flashTimer = null;
+const NAME_KEY = "ll-name";
+const pidKey = code => `ll-pid-${code}`; // their player id in that room, so they're still themselves if the page reloads
 
-if (room && pid && name) { app.innerHTML = shell(`<p class="phbig">Rejoining…</p>`); connect(); } else joinScreen();
+const cleanCode = text => String(text ?? "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
+
+const app = document.getElementById("app");
+let room = cleanCode(param("room"));
+let name = storage.get(NAME_KEY, "");
+let pid = session.get(pidKey(room));
+let net = null;    // the connection to the host, and how it's doing: see net.js
+let status = "";
+let view = null;   // what the host last said to show, once they're in the game
+let typed = null;  // what they've typed on this phone this round, if anything
 
 // ---------------------------------------------------------------- joining
 
-function joinScreen(msg = "") {
-  joined = false;
-  renderedKey = "";
-  const hostLink = pageUrl("host.html", { net: mode === "local" ? "local" : null });
-  app.innerHTML = `<div class="join">${logoHTML("stack")}<p class="tagline">the game of believable lies</p>
-    <form id="joinform" class="intake"><div class="head"><span>Suspect intake</span><span>Form LL-13</span></div>
-      <label>Room code<input name="room" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${esc(room)}" required></label>
-      <label>Your name<input name="name" maxlength="16" autocomplete="nickname" value="${esc(name)}" required></label>
+function joinPage(alert = "") {
+  net?.close();
+  net = null;
+  view = null;
+  draw(app, `<div class="join">${logoHTML("stack")}<p class="tagline">the game of believable lies</p>
+    <form class="intake"><div class="head"><span>Suspect intake</span><span>Form LL-13</span></div>
+      <label>Room code<input name="room" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${
+        esc(room)}" required></label>
+      <label>Your name<input name="name" maxlength="${MAX_NAME}" autocomplete="nickname" value="${esc(name)}" required></label>
       <button class="btn big">Join the lineup →</button></form>
-    ${msg ? `<p class="alert">${esc(msg)}</p>` : ""}
-    <p class="phnote">Hosting? Open <a href="${esc(hostLink)}">the host screen</a> on your laptop.</p></div>`;
-  document.getElementById("joinform").addEventListener("submit", e => {
-    e.preventDefault();
-    const f = e.target;
-    const r = f.room.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
-    const n = cleanName(f.name.value);
-    if (r.length !== 4) return joinScreen("Room codes are 4 letters. Check the TV.");
-    if (!n) return joinScreen("Type your name so everyone knows who's who.");
-    if (r !== room) pid = session.get("ll-pid-" + r);
-    room = r;
-    name = n;
-    storage.set("ll-name", name);
-    app.innerHTML = shell(`<p class="phbig">Joining…</p><p class="muted">Looking for room ${esc(room)}.</p>`);
-    connect();
+    ${alert ? `<p class="alert">${esc(alert)}</p>` : ""}
+    <p class="phnote">Hosting? Open <a href="${esc(pageUrl("host.html"))}">the host screen</a> on your laptop.</p></div>`);
+}
+
+function onJoin(event) {
+  event.preventDefault();
+  const { elements } = event.target;
+  room = cleanCode(elements.room.value);
+  name = cleanName(elements.name.value);
+  if (room.length !== 4) return joinPage("Room codes are 4 letters. Check the TV.");
+  if (!name) return joinPage("Type your name so everyone knows who's who.");
+  storage.set(NAME_KEY, name);
+  pid = session.get(pidKey(room));
+  connect("Joining…");
+}
+
+function connect(title) {
+  status = "";
+  drawPage(`<p class="phbig">${title}</p><p class="muted">Looking for room ${room}.</p>
+    <button class="btn ghost" id="back" type="button">◀ Change the code</button>`); // (hidden unless there's trouble)
+  net = clientNet(room, netMode(), {
+    onMessage,
+    onOpen: () => net.send({ t: "hello", pid, name }),
+    onStatus(now) {
+      status = now;
+      showTrouble();
+    },
   });
 }
 
-function connect() {
-  if (net) net.close();
-  net = clientNet(room, mode, {
-    onOpen() { net.send({ t: "hello", pid, name }); },
-    onMessage: handle,
-    onClose() { setStatus("reconnecting"); },
-    onStatus: setStatus,
-  });
-}
-
-function handle(m) {
-  if (!m || typeof m !== "object") return;
-  if (m.t === "ping") { net.send({ t: "pong" }); return; }
-  if (m.t === "welcome") {
-    pid = m.pid;
-    name = m.name;
-    session.set("ll-pid-" + room, pid);
-    joined = true;
-    keepAwake();
-    render(true);
-    return;
+function onMessage(message) {
+  switch (message?.t) {
+    case "ping":
+      net.send({ t: "pong" });
+      break;
+    case "welcome":
+      ({ pid, name } = message);
+      session.set(pidKey(room), pid);
+      keepAwake();
+      break;
+    case "view":
+      showView(message.view);
+      break;
+    case "bye":
+      session.del(pidKey(room));
+      joinPage(message.reason);
+      break;
   }
-  if (m.t === "reject" || m.t === "removed") {
-    session.del("ll-pid-" + room);
-    pid = null;
-    if (net) net.close();
-    net = null;
-    joinScreen(m.t === "removed" ? "The host took you out of the game." : m.reason);
-    return;
+}
+
+// ---------------------------------------------------------------- drawing
+
+function showView(next) {
+  const newPage = next.phase !== view?.phase;
+  if (next.roundId !== view?.roundId) typed = null;
+  view = next;
+
+  const redrawn = drawPage(PAGES[view.phase]());
+  const box = document.getElementById("ans");
+  if (box) {
+    if (redrawn) box.value = typed ?? view.answer.text;
+    if (box.value !== view.answer.text) sendTyping(); // typed while the connection was down, so the host never got it
   }
-  if (m.t === "view") { view = m.view; render(); }
+  if (newPage) scrollTo(0, 0);
 }
 
-function setStatus(s) {
-  status = s;
-  const b = document.getElementById("banner");
-  if (b) b.textContent = bannerText();
-}
-
-function bannerText() {
-  if (status === "online" || status === "") return "";
-  if (status === "no-host") return `Can't find room ${room} right now. Is the host's screen open? Trying again…`;
-  if (status === "connecting" && !joined) return "";
-  return "Reconnecting…";
-}
-
-// ---------------------------------------------------------------- drawing the phone
-
-function shell(body) {
-  const v = view;
-  return `<div class="banner" id="banner">${esc(bannerText())}</div>
+// Every page but the first has a name badge and their score at the top, and room for messages.
+function drawPage(body) {
+  const redrawn = draw(app, `<div class="banner" id="banner"></div>
     <div class="phtop">${logoHTML()}
       <div class="phme"><div class="hello"><span>HELLO</span><small>my name is</small><b>${esc(name)}</b></div>
-        ${v && joined ? `<div class="phpts">${v.score} pt${v.score === 1 ? "" : "s"}</div>` : ""}</div></div>
+        ${view ? `<div class="phpts">${plural(view.score, "pt")}</div>` : ""}</div></div>
     <div id="flash"></div>
-    <div class="phbody">${body}</div>`;
+    <div class="phbody">${body}</div>`);
+  if (redrawn) showTrouble();
+  return redrawn;
 }
 
-function render(force = false) {
-  if (!joined) return;
-  const v = view;
-  // Only redraw when something that matters changed, so we never wipe what someone is typing.
-  const key = v ? [v.phase, v.round, v.score, v.rank, v.answer && v.answer.submitted, v.answer && v.answer.sentBack, v.canVote,
-    v.vote && v.vote.n, v.vote && v.vote.count, v.vote && v.vote.mine].join("|") : "none";
-  if (!force && key === renderedKey) return;
-  const ta = document.getElementById("ans");
-  if (ta) draft = ta.value;
-  renderedKey = key;
-  if (v && v.phase !== "writing") draft = "";
-  app.innerHTML = shell(body(v));
-  wire(v);
+function showTrouble() {
+  const banner = document.getElementById("banner");
+  if (banner) banner.textContent = troubleText();
 }
 
-const standing = v => `<p class="phstand">You're in <b>${ordinal(v.rank)}</b> place with <b>${v.score}</b> point${v.score === 1 ? "" : "s"}.</p>`;
-
-function body(v) {
-  if (!v) return `<p class="phbig">You're in!</p><p class="muted">Waiting for the host…</p>`;
-  const cat = v.category ? `<div class="phcat"><span>Case</span><b>${esc(v.category)}</b></div>` : "";
-  switch (v.phase) {
-    case "lobby":
-      return `<p class="phbig">You're in<br><em>the lineup.</em></p><div class="placard"><span class="no">Suspect</span><b>${esc(name)}</b></div>
-        <p class="muted">Keep an eye on the TV. The game starts when the host is ready.</p>`;
-    case "rules":
-      return `<p class="phbig">How to play</p>${rulesHTML()}<p class="rules-total">${v.total || 13} rounds · most points wins</p>`;
-    case "between":
-      return `<p class="phbig">${v.round ? `Round ${v.round + 1}${v.total ? ` of ${v.total}` : ""}<br><em>coming up</em>` : "Get ready!"}</p><p class="muted">Eyes on the TV.</p>${v.round ? standing(v) : ""}`;
-    case "late":
-      return `<p class="phbig">You're in from<br>the next round</p><p class="muted">This round started before you joined. Sit tight!</p>`;
-    case "sitout":
-      return `${cat}<p class="phbig">You're sitting<br>this one out</p><p class="muted">No answering or voting this round. Enjoy the show.</p>`;
-    case "writing":
-      if (v.answer && v.answer.submitted) {
-        return `${cat}<p class="phbig">Locked in.</p><p class="muted">Now look innocent.</p><div class="phsent">${esc(v.answer.text)}<span class="stamp">Submitted</span></div>`;
-      }
-      return `${cat}${v.answer && v.answer.sentBack ? `<p class="alert">The host sent your answer back. Change it, then send it again.</p>` : ""}
-        <p class="phbig">Make up an answer<br>that <em>sounds true</em></p><p class="muted">Listen to the host for the question.</p>
-        <textarea id="ans" maxlength="160" placeholder="Type your answer…" autocomplete="off"></textarea>
-        <button class="btn big" id="send" type="button">Submit your lie →</button>
-        <p class="phnote">The host can see your answer as you type it.</p>`;
-    case "reading":
-      return `${cat}<p class="phbig">Listen up.</p><p class="muted">Remember the number of the one you think is true.</p>`;
-    case "voting": {
-      if (!v.canVote) return `${cat}<p class="phbig">Sit tight</p><p class="muted">You're not voting this round. Watch the TV for the reveal.</p>`;
-      const vt = v.vote || {};
-      // One button per answer the host read out. Your own answer's number is greyed out.
-      const btns = Array.from({ length: vt.count || 0 }, (_, i) => i + 1).map(n => {
-        const mine = n === vt.mine;
-        return `<button class="numbtn ${n === vt.n ? "on" : ""}" type="button" data-n="${n}" ${mine ? "disabled" : ""}
-          aria-label="${mine ? `Answer ${n} is yours` : `Vote for answer ${n}`}">${n}${mine ? "<small>yours</small>" : n === vt.n ? "<small>my pick</small>" : ""}</button>`;
-      }).join("");
-      return `${cat}<p class="phbig">${vt.n ? `You picked <em>${vt.n}</em>` : "Which one's<br>true?"}</p>
-        <p class="muted">${vt.n ? "Changed your mind? Tap a different number before the host locks in the votes." : "Tap the number of the answer you think is true."}</p>
-        <div class="numgrid">${btns}</div>`;
-    }
-    case "novotes":
-      return `${cat}<p class="phbig">Eyes on<br>the TV.</p><p class="muted">The votes are in. The reveal is coming up.</p>`;
-    case "reveal": {
-      const r = v.result || {};
-      const lines = [];
-      if (r.wroteTrue) lines.push("You wrote the true answer! <b>+1</b>");
-      if (r.guessedRight) lines.push("You picked the true answer! <b>+1</b>");
-      else if (r.picked) lines.push(`You fell for ${esc(r.picked)}'s answer.`);
-      if (r.fooled && r.fooled.length) lines.push(`You fooled ${esc(listNames(r.fooled))}! <b>+${r.fooled.length}</b>`);
-      return `${cat}<div class="phdelta ${r.delta > 0 ? "" : "zero"}">${r.delta > 0 ? "+" + r.delta : "0"}</div><p class="label">Points this round</p>
-        ${lines.length ? `<ul class="phlines">${lines.map(l => `<li>${l}</li>`).join("")}</ul>` : ""}${standing(v)}`;
-    }
-    case "scores":
-      return `<p class="phbig">Scores are<br>on the TV</p>${standing(v)}`;
-    case "final":
-      return `<p class="phbig">Game over.</p>${v.rank === 1 ? `<span class="stamp">Most wanted</span><p class="muted">You won!</p>` : ""}${standing(v)}`;
-  }
-  return "";
-}
-
-function wire(v) {
-  const ta = document.getElementById("ans");
-  if (ta) {
-    ta.value = draft || (v.answer && v.answer.text) || "";
-    ta.addEventListener("input", () => { draft = ta.value; queueDraft(); });
-    const send = document.getElementById("send");
-    send.addEventListener("click", () => {
-      const text = ta.value.trim();
-      if (!text) { ta.focus(); return; }
-      clearTimeout(draftTimer); draftTimer = null;
-      if (!net || !net.send({ t: "submit", text })) { flash("Not connected yet. Try again in a moment."); return; }
-      send.disabled = true;
-      setTimeout(() => { if (document.body.contains(send)) send.disabled = false; }, 5000);
-    });
-  }
-  for (const b of document.querySelectorAll(".numbtn")) {
-    b.addEventListener("click", () => {
-      if (!net || !net.send({ t: "vote", n: Number(b.dataset.n) })) { flash("Not connected yet. Try again in a moment."); return; }
-      for (const x of document.querySelectorAll(".numbtn")) x.classList.toggle("on", x === b); // light it up straight away
-    });
+function troubleText() {
+  switch (status) {
+    case "no-library": return "This page didn't load properly. Check your internet connection, then reload it.";
+    case "no-host": return `Can't find room ${room} right now. Is the host's screen open? Trying again…`;
+    case "reconnecting": return "Reconnecting…";
+    default: return "";
   }
 }
 
-function queueDraft() {
-  if (draftTimer) return;
-  draftTimer = setTimeout(() => { draftTimer = null; if (net) net.send({ t: "draft", text: draft }); }, 250);
-}
-
-function flash(msg) {
-  const f = document.getElementById("flash");
-  if (!f) return;
-  f.innerHTML = `<p class="alert">${esc(msg)}</p>`;
+let flashTimer = null;
+function flash(text) {
+  const box = document.getElementById("flash");
+  box.innerHTML = `<p class="alert">${esc(text)}</p>`;
   clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => { f.innerHTML = ""; }, 3500);
+  flashTimer = setTimeout(() => { box.innerHTML = ""; }, 3500);
 }
+
+// ---------------------------------------------------------------- the pages
+
+const caseTab = () => `<div class="phcat"><span>Case</span><b>${esc(view.category)}</b></div>`;
+
+function standing() {
+  const place = view.tied ? `You're <b>tied for ${ordinal(view.place)}</b>` : `You're in <b>${ordinal(view.place)}</b> place`;
+  return `<p class="phstand">${place} with <b>${view.score}</b> point${view.score === 1 ? "" : "s"}.</p>`;
+}
+
+// One for each `phase` that playerView can send.
+const PAGES = {
+  lobby: () => `<p class="phbig">You're in<br><em>the lineup.</em></p>
+    <div class="placard"><span class="no">Suspect</span><b>${esc(name)}</b></div>
+    <p class="muted">Keep an eye on the TV. The game starts when the host is ready.</p>`,
+
+  rules: () => `<p class="phbig">How to play</p>${rulesHTML()}
+    <p class="rules-total">${plural(view.total, "round")} · most points wins</p>`,
+
+  between() {
+    if (!view.round) return `<p class="phbig">Get ready!</p><p class="muted">Eyes on the TV.</p>`;
+    const next = view.round < view.total ? `Round ${view.round + 1} of ${view.total}` : "Final scores";
+    return `<p class="phbig">${next}<br><em>coming up</em></p><p class="muted">Eyes on the TV.</p>${standing()}`;
+  },
+
+  late: () => `<p class="phbig">You're in from<br>the next round</p>
+    <p class="muted">This round started before you joined. Sit tight!</p>`,
+
+  sitout: () => `${caseTab()}<p class="phbig">You're sitting<br>this one out</p>
+    <p class="muted">No answering or voting this round. Enjoy the show.</p>`,
+
+  writing() {
+    const { text, submitted, sentBack } = view.answer;
+    if (submitted) {
+      return `${caseTab()}<p class="phbig">Locked in.</p><p class="muted">Now look innocent.</p>
+        <div class="phsent">${esc(text)}<span class="stamp">Submitted</span></div>`;
+    }
+    return `${caseTab()}${sentBack ? `<p class="alert">The host sent your answer back. Change it, then send it again.</p>` : ""}
+      <p class="phbig">Make up an answer<br>that <em>sounds true</em></p><p class="muted">Listen to the host for the question.</p>
+      <textarea id="ans" maxlength="${MAX_ANSWER}" placeholder="Type your answer…" autocomplete="off"></textarea>
+      <button class="btn big" id="send" type="button">Submit your lie →</button>
+      <p class="phnote">The host can see your answer as you type it.</p>`;
+  },
+
+  reading: () => `${caseTab()}<p class="phbig">Listen up.</p>
+    <p class="muted">Remember the number of the one you think is true.</p>`,
+
+  voting() {
+    if (!view.canVote) {
+      return `${caseTab()}<p class="phbig">Sit tight</p><p class="muted">You're not voting this round. Watch the TV for the reveal.</p>`;
+    }
+    const picked = view.vote.n;
+    return `${caseTab()}<p class="phbig">${picked ? `You picked <em>${picked}</em>` : "Which one's<br>true?"}</p>
+      <p class="muted">${picked ? "Changed your mind? Tap a different number before the host locks in the votes."
+        : "Tap the number of the answer you think is true."}</p>
+      <div class="numgrid">${oneTo(view.vote.count).map(numberButton).join("")}</div>`;
+  },
+
+  novotes: () => `${caseTab()}<p class="phbig">Eyes on<br>the TV.</p>
+    <p class="muted">The votes are in. The reveal is coming up.</p>`,
+
+  reveal() {
+    const { points, wroteTrue, pickedTrue, fooledBy, fooled } = view.result;
+    const lines = [
+      wroteTrue && "You wrote the true answer! <b>+1</b>",
+      pickedTrue && "You picked the true answer! <b>+1</b>",
+      fooledBy && `You fell for ${esc(fooledBy)}'s answer.`,
+      fooled.length && `You fooled ${esc(listNames(fooled))}! <b>+${fooled.length}</b>`,
+    ].filter(Boolean);
+    return `${caseTab()}<div class="phdelta ${points ? "" : "zero"}">${points ? `+${points}` : 0}</div>
+      <p class="label">Points this round</p>
+      ${lines.length ? `<ul class="phlines">${lines.map(line => `<li>${line}</li>`).join("")}</ul>` : ""}${standing()}`;
+  },
+
+  scores: () => `<p class="phbig">Scores are<br>on the TV</p>${standing()}`,
+
+  final: () => `<p class="phbig">Game over.</p>
+    ${view.place === 1 && view.score ? `<span class="stamp">Most wanted</span><p class="muted">You won!</p>` : ""}${standing()}`,
+};
+
+// One button for each answer the host read out. Their own is greyed out.
+function numberButton(n) {
+  const { n: picked, mine } = view.vote;
+  const note = n === mine ? "yours" : n === picked ? "my pick" : "";
+  return `<button class="numbtn ${n === picked ? "on" : ""}" type="button" data-n="${n}" ${n === mine ? "disabled" : ""}
+    aria-label="${n === mine ? `Answer ${n} is yours` : `Vote for answer ${n}`}">${n}${note ? `<small>${note}</small>` : ""}</button>`;
+}
+
+// ---------------------------------------------------------------- typing and voting
+
+const NOT_CONNECTED = "Not connected yet. Try again in a moment.";
+
+// The host sees answers as they're typed.
+const sendTyping = throttled(() => { if (typed !== null) net?.send({ t: "draft", text: typed }); }, 250);
+
+function submitAnswer(button) {
+  const box = document.getElementById("ans");
+  const text = box.value.trim();
+  if (!text) return box.focus();
+  if (!net.send({ t: "submit", text })) return flash(NOT_CONNECTED);
+  button.disabled = true; // until the host says it's arrived, or for a few seconds in case it never does
+  setTimeout(() => { button.disabled = false; }, 5000);
+}
+
+function vote(button) {
+  if (!net.send({ t: "vote", n: Number(button.dataset.n) })) return flash(NOT_CONNECTED);
+  for (const other of app.querySelectorAll(".numbtn")) other.classList.toggle("on", other === button); // light it up straight away
+}
+
+app.addEventListener("submit", onJoin);
+app.addEventListener("input", ({ target }) => {
+  if (target.id !== "ans") return;
+  typed = target.value;
+  sendTyping();
+});
+app.addEventListener("click", ({ target }) => {
+  const button = target.closest("button");
+  if (button?.dataset.n) vote(button);
+  else if (button?.id === "send") submitAnswer(button);
+  else if (button?.id === "back") joinPage();
+});
+
+if (room && pid && name) connect("Rejoining…");
+else joinPage();

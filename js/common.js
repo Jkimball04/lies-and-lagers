@@ -1,103 +1,156 @@
-// Shared helpers for the host, TV and phone pages.
+// Helpers shared by the host, TV and phone pages.
 
-// Room codes use consonants only, so they can't spell words and are easy to read off a TV.
-export const CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
+export const MAX_NAME = 16;    // letters in a player's name
+export const MAX_ANSWER = 160; // letters in an answer
 
-export function makeRoomCode() {
-  const a = new Uint32Array(4);
-  crypto.getRandomValues(a);
-  return Array.from(a, n => CODE_LETTERS[n % CODE_LETTERS.length]).join("");
+// ---------------------------------------------------------------- words
+
+const HTML_CODES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+// Everything a player types goes through esc() before it goes on a page, so it can't be read as code.
+export const esc = text => String(text ?? "").replace(/[&<>"']/g, c => HTML_CODES[c]);
+
+export const cleanName = text => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_NAME).trim();
+
+export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// "Ava", "Ava and Ben", "Ava, Ben and Cleo"
+export function listNames(names) {
+  if (names.length < 2) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-export function uid(len = 10) {
-  const chars = "abcdefghijkmnpqrstuvwxyz23456789";
-  const a = new Uint8Array(len);
-  crypto.getRandomValues(a);
-  return Array.from(a, n => chars[n % chars.length]).join("");
+// 1st, 2nd, 3rd, 4th, 11th, 21st…
+export function ordinal(n) {
+  const endings = ["th", "st", "nd", "rd"];
+  const lastTwo = n % 100;
+  return n + (endings[(lastTwo - 20) % 10] || endings[lastTwo] || "th");
 }
 
-export function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
+export const randomText = (letters, length) =>
+  Array.from(crypto.getRandomValues(new Uint32Array(length)), n => letters[n % letters.length]).join("");
+
+export const uid = (length = 10) => randomText("abcdefghijkmnpqrstuvwxyz23456789", length);
+
+// ---------------------------------------------------------------- lists and timing
+
+export const oneTo = n => Array.from({ length: n }, (_, i) => i + 1);
+
+// Wraps a job so that however often it's asked for, it runs at most once every `ms` milliseconds.
+export function throttled(job, ms) {
+  let timer = null;
+  return () => {
+    timer ??= setTimeout(() => {
+      timer = null;
+      job();
+    }, ms);
+  };
 }
 
-// Everything a player types goes through esc() before it touches the page.
-export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => (
-  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// ---------------------------------------------------------------- web addresses
 
 export const param = name => new URLSearchParams(location.search).get(name);
 
-// "local" is a test mode: every page is a tab in the same browser and they talk directly.
+// ?net=local is a test mode: every page is a tab in the same browser, and they talk to each other directly.
 export const netMode = () => (param("net") === "local" ? "local" : "peer");
 
-export function pageUrl(page, params = {}) {
-  const u = new URL(page, location.href);
-  u.search = "";
-  for (const [k, v] of Object.entries(params)) if (v != null && v !== "") u.searchParams.set(k, v);
-  return u.href;
+// The address of one of the game's own pages. Test mode carries over from page to page.
+export function pageUrl(page, room = "") {
+  const url = new URL(page, location.href);
+  if (room) url.searchParams.set("room", room);
+  if (netMode() === "local") url.searchParams.set("net", "local");
+  return url.href;
 }
 
-export function joinUrl(room) {
-  return pageUrl("index.html", { room, net: netMode() === "local" ? "local" : null });
-}
+// Where players join. The TV shows it, and the QR code opens it.
+export const joinUrl = room => pageUrl("./", room);
 
-export function shortUrl(url) {
-  const u = new URL(url);
-  return u.host + u.pathname;
-}
+// ---------------------------------------------------------------- remembering things
 
-export const storage = {
-  get(k, fallback = null) {
-    try { const v = localStorage.getItem(k); return v == null ? fallback : JSON.parse(v); } catch { return fallback; }
+// Browser storage that never throws. (It can be full, or switched off in a private window.)
+const safeStorage = getStore => ({
+  get(key, fallback = null) {
+    try {
+      return JSON.parse(getStore().getItem(key)) ?? fallback;
+    } catch {
+      return fallback;
+    }
   },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode etc. */ } },
-  del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
-};
+  set(key, value) {
+    try { getStore().setItem(key, JSON.stringify(value)); } catch { /* it just won't be remembered */ }
+  },
+  del(key) {
+    try { getStore().removeItem(key); } catch { /* nothing to forget */ }
+  },
+});
 
-// Per-tab memory (survives a page reload in the same tab, so a phone that reloads rejoins as itself).
-export const session = {
-  get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
-  set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* ignore */ } },
-  del(k) { try { sessionStorage.removeItem(k); } catch { /* ignore */ } },
-};
+export const storage = safeStorage(() => localStorage);   // kept until it's cleared
+export const session = safeStorage(() => sessionStorage); // kept until the tab is closed, even if the page reloads
 
-// Keep the screen from going to sleep (where the browser allows it).
-export async function keepAwake() {
-  if (!("wakeLock" in navigator)) return;
-  const ask = async () => { try { await navigator.wakeLock.request("screen"); } catch { /* not allowed yet */ } };
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") ask(); });
-  await ask();
+// ---------------------------------------------------------------- staying awake
+
+let wakeLock = null;
+
+async function holdWakeLock() {
+  if (document.visibilityState !== "visible" || (wakeLock && !wakeLock.released)) return;
+  try { wakeLock = await navigator.wakeLock.request("screen"); } catch { /* not allowed yet: the next tap tries again */ }
 }
 
-export function coversHTML(covers = [], editing = false) {
-  return covers.map((c, i) =>
-    `<span class="cover" data-i="${i}" style="left:${c.x * 100}%;top:${c.y * 100}%;width:${c.w * 100}%;height:${c.h * 100}%">` +
-    (editing ? `<button class="cover-x" data-act="cover-x" data-i="${i}" title="Remove this cover">×</button>` : "") +
-    `</span>`).join("");
+// Keep the screen from going to sleep, where the browser allows it. The browser lets go whenever the page is hidden, so
+// ask again when it comes back.
+export function keepAwake() {
+  if (!navigator.wakeLock) return;
+  document.addEventListener("visibilitychange", holdWakeLock); // (adding the same listener again does nothing)
+  document.addEventListener("click", holdWakeLock);
+  holdWakeLock();
 }
 
-export function pictureHTML(image, { covered = true, editing = false, cls = "" } = {}) {
-  if (!image || !image.url) return "";
-  return `<div class="pic ${cls}"><div class="pic-frame${editing ? " editing" : ""}">` +
-    `<img src="${esc(image.url)}" alt="" draggable="false">` +
-    `${covered ? coversHTML(image.covers || [], editing) : ""}</div></div>`;
+// ---------------------------------------------------------------- drawing
+
+// Fills part of the page with HTML, unless that's what it has already. Leaving it alone saves work, keeps buttons still
+// while somebody's reaching for one, and doesn't disturb anyone who's typing. Returns whether it changed anything.
+const drawn = new WeakMap();
+export function draw(part, html) {
+  if (drawn.get(part) === html) return false;
+  drawn.set(part, html);
+  part.innerHTML = html;
+  return true;
 }
 
+// ---------------------------------------------------------------- pieces of page
+
+// Where a cover sits on its picture. Covers are measured in shares of the picture (0 to 1), so they fit at any size.
+export const coverStyle = ({ x, y, w, h }) => `left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%`;
+
+const coverHTML = (cover, i, editing) => `<span class="cover" style="${coverStyle(cover)}">${editing
+  ? `<button class="cover-x" data-act="cover-x" data-i="${i}" title="Remove this cover">×</button>` : ""}</span>`;
+
+// A picture, with its covers on unless told otherwise. The TV uses its real size (--w and --h) to work out how big to go.
+export function pictureHTML({ url, width, height, covers = [] }, { covered = true, editing = false, cls = "" } = {}) {
+  const size = width && height ? ` style="--w:${Number(width)};--h:${Number(height)}"` : "";
+  const image = `<img src="${esc(url)}" alt="" draggable="false">`;
+  const boxes = covered ? covers.map((cover, i) => coverHTML(cover, i, editing)).join("") : "";
+  return `<div class="pic ${cls}"><div class="pic-frame${editing ? " editing" : ""}"${size}>${image}${boxes}</div></div>`;
+}
+
+// A QR code for a web address. The same one is shown over and over, so it's only worked out once.
+const qrCodes = new Map();
 export function qrSVG(text) {
   if (!window.qrcode) return "";
-  const q = window.qrcode(0, "M");
-  q.addData(text);
-  q.make();
-  return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  if (!qrCodes.has(text)) {
+    const code = window.qrcode(0, "M");
+    code.addData(text);
+    code.make();
+    qrCodes.set(text, code.createSvgTag({ cellSize: 4, margin: 2, scalable: true }));
+  }
+  return qrCodes.get(text);
 }
 
-export const FRIENDS = { id: "friends", name: "Friends & Family", type: "text", question: "" };
+// An evidence marker: the yellow numbered tent that stands for an answer, everywhere.
+export const markerHTML = (n, cls = "") => `<span class="mk ${cls}">${n}</span>`;
 
 // "How to play": the TV, the host's laptop and the phones all show these same five steps before round 1.
-export const RULES = [
+const RULES = [
   ["A question goes up on the TV", "A weird word, an odd fact or a mystery picture."],
   ["Make up an answer that sounds true", "Type it on your phone. The goal is to fool everyone."],
   ["The host reads out every answer", "Everyone's fakes plus the real one, all mixed up."],
@@ -105,35 +158,12 @@ export const RULES = [
   ["Score points", "1 for picking the true answer, and 1 for every player who falls for your fake."],
 ];
 
-// An evidence marker: the yellow numbered tent used for answer numbers everywhere.
-export const markerHTML = (n, cls = "") => `<span class="mk ${cls}">${n}</span>`;
+export const rulesHTML = (cls = "rules-list") => `<ol class="${cls}">${RULES.map(([step, detail], i) =>
+  `<li>${markerHTML(i + 1)}<span class="txt"><b>${step}.</b> ${detail}</span></li>`).join("")}</ol>`;
 
-export const rulesHTML = (cls = "rules-list") => `<ol class="${cls}">${RULES.map(([head, detail], i) =>
-  `<li>${markerHTML(i + 1)}<span class="txt"><b>${head}.</b> ${detail}</span></li>`).join("")}</ol>`;
+// The logo: "LIES & LAGERS" in cut-out ransom-note letters. The number after each letter picks its scrap of paper.
+const LOGO = [["L1", "I2", "E3", "S4"], ["L5", "A6", "G2", "E4", "R1", "S3"]]
+  .map(word => `<span class="w">${word.map(([letter, scrap]) => `<span class="r r${scrap}">${letter}</span>`).join("")}</span>`)
+  .join(`<span class="amp">&amp;</span>`);
 
-// The wordmark: "LIES & LAGERS" in cut-out ransom-note letters, each one a different scrap of paper.
-const LOGO_WORDS = [[["L", 1], ["I", 2], ["E", 3], ["S", 4]], [["L", 5], ["A", 6], ["G", 2], ["E", 4], ["R", 1], ["S", 3]]];
-export const logoHTML = (cls = "") => {
-  const word = letters => `<span class="w">${letters.map(([ch, k]) => `<span class="r r${k}">${ch}</span>`).join("")}</span>`;
-  return `<div class="ransom ${cls}" role="img" aria-label="Lies &amp; Lagers">${word(LOGO_WORDS[0])}<span class="amp">&amp;</span>${word(LOGO_WORDS[1])}</div>`;
-};
-
-export async function loadDeck() {
-  const r = await fetch("deck/sample-deck.json", { cache: "no-cache" });
-  if (!r.ok) throw new Error("couldn't load the prompt deck");
-  return r.json();
-}
-
-export function listNames(names) {
-  if (names.length <= 1) return names.join("");
-  return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
-}
-
-export const cleanName = s => String(s || "").replace(/\s+/g, " ").trim().slice(0, 16);
-
-export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-
-export function ordinal(n) {
-  const s = ["th", "st", "nd", "rd"], v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || s[0]);
-}
+export const logoHTML = (cls = "") => `<div class="ransom ${cls}" role="img" aria-label="Lies &amp; Lagers">${LOGO}</div>`;

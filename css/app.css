@@ -111,6 +111,11 @@ h1, h2, h3 { line-height: 1; }
 .muted { color: var(--fg-soft); }
 .small { font-size: .85rem; }
 .right { text-align: right; }
+
+/* An answer to a picture question: who or what it is, big, with the rest smaller underneath */
+.line1 { font-weight: 800; font-size: 1.28em; line-height: 1.15; }
+.line2 { font-weight: 500; }
+
 .true { color: var(--green); }
 .err { color: var(--red); font-weight: 700; }
 
@@ -463,13 +468,14 @@ body.tv { --k: 1; overflow: hidden; height: 100vh; }
 /* Nobody fell for… */
 .flops { display: flex; flex-wrap: wrap; justify-content: center; gap: 3.4vh 2.2vw; max-width: 94vw; padding-bottom: 1.5vh; }
 .flop { position: relative; width: calc(27vw * var(--k)); padding: calc(1.4vw * var(--k)) calc(1.6vw * var(--k)) calc(4.3vw * var(--k)) calc(1.3vw * var(--k));
-  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5vw calc(1.2vw * var(--k)); align-items: start; transform: rotate(var(--r, -1deg));
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5vw calc(1.2vw * var(--k)); align-items: start; align-content: start; transform: rotate(var(--r, -1deg));
   box-shadow: .7vw .7vw 0 var(--shade); }
 .flop:nth-child(even) { --r: 1.2deg; }
 .flop:nth-child(3n) { --r: -.4deg; }
 .flop .mk { --s: calc(3.4vw * var(--k)); grid-row: span 2; }
 .flop .who { font: 400 calc(2.5vw * var(--k))/1 var(--hand); color: var(--ink); overflow-wrap: anywhere; }
-.flop .t { font: 500 calc(1.5vw * var(--k))/1.3 var(--body); color: var(--ink-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.flop .t { font: 500 calc(1.5vw * var(--k))/1.3 var(--body); color: var(--ink-muted); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.flop .line1 { color: var(--ink); }
 .flop .stamp { position: absolute; right: calc(1.4vw * var(--k)); bottom: calc(1.1vw * var(--k)); font-size: calc(1.6vw * var(--k)); transform: rotate(-7deg); }
 
 /* The verdict (reveal) */
@@ -487,7 +493,7 @@ body.tv { --k: 1; overflow: hidden; height: 100vh; }
 .verdict li:nth-child(odd) { --r: -.45deg; }
 .verdict li:nth-child(even) { --r: .35deg; }
 .verdict .mk { --s: calc(3.3vw * var(--k)); }
-.verdict .t { display: block; font: 700 calc(1.7vw * var(--k))/1.22 var(--body); color: var(--ink); }
+.verdict .t { display: block; font: 700 calc(1.7vw * var(--k))/1.22 var(--body); letter-spacing: 0; color: var(--ink); }
 .verdict .m { display: flex; flex-wrap: wrap; align-items: center; gap: calc(.6vh * var(--k)) .7vw; margin-top: calc(.7vh * var(--k)); }
 .verdict .lbl { font-size: calc(1vw * var(--k)); }
 .verdict .lbl.lie { color: var(--red); }
@@ -549,7 +555,7 @@ body.tv { --k: 1; overflow: hidden; height: 100vh; }
 /* ================================================================ Phones */
 .ph { max-width: 520px; margin: 0 auto; padding: 14px 18px 30px; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 .phtop { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin: 6px 0 24px; }
-.phtop .ransom { font-size: 1.12rem; margin-top: 10px; }
+.phtop .ransom { font-size: min(1.12rem, 4.7vw); margin-top: 10px; }
 .phme { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .hello { width: 124px; background: var(--red); color: var(--paper); border-radius: 7px; padding: 5px 4px 4px; text-align: center; transform: rotate(2.5deg);
   box-shadow: 3px 3px 0 var(--shade); }
@@ -564,10 +570,10 @@ body.tv { --k: 1; overflow: hidden; height: 100vh; }
   clip-path: var(--tab); }
 .phcat span { font: 400 .68rem/1 var(--type); letter-spacing: .14em; text-transform: uppercase; }
 .phcat b { font-family: var(--cond); font-weight: 900; font-stretch: 70%; font-size: 1.15rem; line-height: 1; text-transform: uppercase; }
-.phbig { font-family: var(--cond); font-weight: 900; font-stretch: 62%; font-size: 2.85rem; line-height: .88; text-transform: uppercase;
+.phbig { font-family: var(--cond); font-weight: 900; font-stretch: 62%; font-size: min(2.85rem, 11.2vw); line-height: .88; text-transform: uppercase;
   margin: .15em 0 .3em; letter-spacing: .005em; }
 .ph .muted { font-size: 1.02rem; line-height: 1.45; }
-.ph textarea { min-height: 150px; font: 600 1.18rem/1.6rem var(--body); padding: 1.6rem 1rem .6rem; margin-top: 8px;
+.ph .notepad { min-height: 150px; font: 600 1.18rem/1.6rem var(--body); padding: 1.6rem 1rem .6rem; margin-top: 8px;
   background-color: var(--paper);
   background-image: linear-gradient(var(--red), var(--red)), repeating-linear-gradient(to bottom, transparent 0 calc(1.6rem - 1px), rgba(36, 83, 214, .22) calc(1.6rem - 1px) 1.6rem);
   background-size: 100% 2px, 100% 100%; background-position: 0 1.1rem, 0 1.6rem; background-repeat: no-repeat, repeat-y; box-shadow: 6px 6px 0 var(--shade);
@@ -614,11 +620,17 @@ body.tv { --k: 1; overflow: hidden; height: 100vh; }
 .intake { position: relative; padding: 16px 18px 22px; transform: rotate(-.7deg); box-shadow: 7px 7px 0 var(--shade); }
 .intake .head { display: flex; justify-content: space-between; font: 400 .74rem/1 var(--type); letter-spacing: .14em; text-transform: uppercase;
   border-bottom: 2px solid var(--ink); padding-bottom: 9px; margin-bottom: 4px; }
-.intake input { background: transparent; box-shadow: inset 0 -3px 0 var(--ink); padding: .25em .1em .2em; font: 800 1.7rem/1.2 var(--body); color: var(--ink); }
+.intake input, .intake textarea { background: transparent; box-shadow: inset 0 -3px 0 var(--ink); padding: .25em .1em .2em; font: 800 1.7rem/1.2 var(--body);
+  color: var(--ink); }
 .intake input[name="room"] { font-family: var(--cond); font-weight: 900; font-stretch: 75%; font-size: 2.6rem; letter-spacing: .28em; text-transform: uppercase; }
-.intake input:focus { outline: none; box-shadow: inset 0 -3px 0 var(--red); background: rgba(255, 210, 63, .3); }
+.intake input:focus, .intake textarea:focus { outline: none; box-shadow: inset 0 -3px 0 var(--red); background: rgba(255, 210, 63, .3); }
 .intake .btn { margin-top: 26px; }
 .join .alert { margin-top: 22px; }
+/* Answering a picture question: the same kind of form, with a box for who or what it is and one for the rest */
+.phbody .intake { margin-top: 14px; padding: 2px 18px 20px; }
+.phbody .intake label { font-size: .95rem; color: var(--ink); }
+.phbody .intake input, .phbody .intake textarea { font-size: 1.3rem; }
+.phbody .intake textarea { resize: none; }
 .join .phnote { margin-top: 28px; }
 
 /* ================================================================ Narrow windows */

@@ -2,9 +2,10 @@
 // by playerView in game.js) and this page shows it. Questions, pictures and other people's answers are never on the phones:
 // those are for the TV and the host.
 
+import { boxLimits, finishedAnswer, linesHTML, readBoxes } from "./answers.js";
 import {
-  cleanName, draw, esc, keepAwake, LIE_POINTS, listNames, logoHTML, MAX_ANSWER, MAX_NAME, netMode, oneTo, ordinal, pageUrl,
-  param, plural, rulesHTML, session, storage, throttled, TRUTH_POINTS,
+  cleanName, draw, esc, keepAwake, LIE_POINTS, listNames, logoHTML, MAX_NAME, netMode, oneTo, ordinal, pageUrl, param, plural,
+  rulesHTML, session, storage, throttled, TRUTH_POINTS,
 } from "./common.js";
 import { clientNet } from "./net.js";
 
@@ -20,7 +21,7 @@ let pid = session.get(pidKey(room));
 let net = null;    // the connection to the host, and how it's doing: see net.js
 let status = "";
 let view = null;   // what the host last said to show, once they're in the game
-let typed = null;  // what they've typed on this phone this round, if anything
+let typed = null;  // what they've typed on this phone this round, if anything, with a line for each box
 
 // ---------------------------------------------------------------- joining
 
@@ -92,10 +93,9 @@ function showView(next) {
   view = next;
 
   const redrawn = drawPage(PAGES[view.phase]());
-  const box = document.getElementById("ans");
-  if (box) {
-    if (redrawn) box.value = typed ?? view.answer.text;
-    if (box.value !== view.answer.text) sendTyping(); // typed while the connection was down, so the host never got it
+  if (answerBoxes().length) {
+    if (redrawn) fillBoxes(typed ?? view.answer.text);
+    if (readBoxes(app) !== view.answer.text) sendTyping(); // typed while the connection was down, so the host never got it
   }
   if (newPage) scrollTo(0, 0);
 }
@@ -165,14 +165,14 @@ const PAGES = {
     <p class="muted">No answering or voting this round. Enjoy the show.</p>`,
 
   writing() {
-    const { text, submitted, sentBack } = view.answer;
+    const { text, submitted, sentBack, boxes } = view.answer;
     if (submitted) {
       return `${caseTab()}<p class="phbig">Locked in.</p><p class="muted">Now look innocent.</p>
-        <div class="phsent">${esc(text)}<span class="stamp">Submitted</span></div>`;
+        <div class="phsent">${linesHTML(finishedAnswer(text, boxes))}<span class="stamp">Submitted</span></div>`;
     }
     return `${caseTab()}${sentBack ? `<p class="alert">The host sent your answer back. Change it, then send it again.</p>` : ""}
       <p class="phbig">Make up an answer<br>that <em>sounds true</em></p><p class="muted">Listen to the host for the question.</p>
-      <textarea id="ans" maxlength="${MAX_ANSWER}" placeholder="Type your answer…" autocomplete="off"></textarea>
+      ${answerBoxesHTML(boxes)}
       <button class="btn big" id="send" type="button">Submit your lie →</button>
       <p class="phnote">The host can see your answer as you type it.</p>`;
   },
@@ -213,6 +213,19 @@ const PAGES = {
     ${view.place === 1 && view.score ? `<span class="stamp">Most wanted</span><p class="muted">You won!</p>` : ""}${standing()}`,
 };
 
+// Somewhere to type an answer: one box or, for a picture, two with names.
+function answerBoxesHTML(names) {
+  const [first, second] = boxLimits(names);
+  if (!names) {
+    return `<textarea class="notepad" data-box maxlength="${first}" placeholder="Type your answer…" autocomplete="off"></textarea>`;
+  }
+  const capitals = names[1].endsWith("…") ? "none" : "sentences"; // (no capital to start with if it finishes a sentence)
+  return `<div class="intake">
+    <label>${esc(names[0])}<input data-box maxlength="${first}" autocomplete="off" enterkeyhint="next"></label>
+    <label>${esc(names[1])}<textarea data-box maxlength="${second}" rows="3" autocomplete="off"
+      autocapitalize="${capitals}"></textarea></label></div>`;
+}
+
 // One button for each answer the host read out. Their own is greyed out.
 function numberButton(n) {
   const { n: picked, mine } = view.vote;
@@ -225,14 +238,26 @@ function numberButton(n) {
 
 const NOT_CONNECTED = "Not connected yet. Try again in a moment.";
 
+const answerBoxes = () => [...app.querySelectorAll("[data-box]")];
+
+// Puts an answer back in its boxes, a line in each.
+function fillBoxes(text) {
+  const lines = text.split("\n");
+  const boxes = answerBoxes();
+  boxes.forEach((box, i) => { box.value = i < boxes.length - 1 ? lines.shift() : lines.join(" "); });
+}
+
 // The host sees answers as they're typed.
 const sendTyping = throttled(() => { if (typed !== null) net?.send({ t: "draft", text: typed }); }, 250);
 
 function submitAnswer(button) {
-  const box = document.getElementById("ans");
-  const text = box.value.trim();
-  if (!text) return box.focus();
-  if (!net.send({ t: "submit", text })) return flash(NOT_CONNECTED);
+  const boxes = answerBoxes();
+  const empty = boxes.find(box => !box.value.trim());
+  if (empty) {
+    if (boxes.length > 1) flash("Fill in both boxes first.");
+    return empty.focus();
+  }
+  if (!net.send({ t: "submit", text: readBoxes(app) })) return flash(NOT_CONNECTED);
   button.disabled = true; // until the host says it's arrived, or for a few seconds in case it never does
   setTimeout(() => { button.disabled = false; }, 5000);
 }
@@ -244,9 +269,14 @@ function vote(button) {
 
 app.addEventListener("submit", onJoin);
 app.addEventListener("input", ({ target }) => {
-  if (target.id !== "ans") return;
-  typed = target.value;
+  if (!target.matches("[data-box]")) return;
+  typed = readBoxes(app);
   sendTyping();
+});
+app.addEventListener("keydown", event => { // the keyboard's "next" key goes from the first box to the second
+  if (event.key !== "Enter" || !event.target.matches("input[data-box]")) return;
+  event.preventDefault();
+  answerBoxes()[1].focus();
 });
 app.addEventListener("click", ({ target }) => {
   const button = target.closest("button");

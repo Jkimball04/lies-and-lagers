@@ -1,6 +1,7 @@
 // The TV screen. It only shows what everyone in the room may see. Each time something changes, the host's window (on the
 // same laptop) sends a `view`, made by tvView in game.js, and this page shows it.
 
+import { linesHTML } from "./answers.js";
 import {
   draw, esc, keepAwake, listNames, logoHTML, markerHTML, oneTo, param, pictureHTML, plural, qrSVG, rulesHTML, TRUTH_POINTS,
 } from "./common.js";
@@ -115,24 +116,26 @@ function voting(view) {
 function novotes(view) {
   const { flops, prompt } = view;
   const cards = flops.map(({ n, text, author }) => `<div class="flop">${markerHTML(n)}
-    <span class="who">${esc(author)}</span><span class="t">“${esc(text)}”</span><span class="stamp">Not buying it</span></div>`).join("");
+    <span class="who">${esc(author)}</span><span class="t">${text.includes("\n") ? linesHTML(text) : `“${esc(text)}”`}</span>
+    <span class="stamp">Not buying it</span></div>`).join("");
   return `${caseBar(view)}<div class="tvbody col"><div class="tvq small">${esc(prompt.question)}</div>
     ${cards ? `<div class="tvh lg">Nobody fell for…</div>
       <div class="flops" data-size="${flops.length <= 2 ? 1.36 : flops.length <= 6 ? 1 : .78}">${cards}</div>`
       : `<div class="tvh xl">Every fake fooled<br><em>somebody.</em></div><p class="tvsub"><span class="scribble">sneaky.</span></p>`}</div>`;
 }
 
-// Every answer, who made it up and who fell for it, with the truth stamped TRUE. Big games go to two columns.
+// Every answer, who made it up and who fell for it, with the truth stamped TRUE. Big games go to two columns, and so do
+// middling ones if it's a picture, because those answers take two lines each.
 function reveal(view) {
   const { answers, wroteTrue, points, image } = view.reveal;
   const count = answers.length;
-  const twoColumns = count > 9;
+  const twoColumns = count > (image ? 6 : 9);
   const exhibit = image ? `<div><div class="tvpic">${pictureHTML(image, { covered: false })}</div>
       <p class="tvcredit">Picture: ${esc(image.credit || "unknown")}${image.license ? ` · ${esc(image.license)}` : ""} · via Wikipedia</p></div>`
     : card(view.prompt.display, "small");
   const rows = answers.map(({ n, text, isTrue, author, pickers }) => {
     const label = isTrue ? (pickers.length ? "Found by" : "Nobody found it") : (pickers.length ? "Fooled" : "Fooled nobody");
-    return `<li class="${isTrue ? "true" : ""}">${markerHTML(n)}<div><span class="t">${esc(text)}</span>
+    return `<li class="${isTrue ? "true" : ""}">${markerHTML(n)}<div><span class="t">${linesHTML(text)}</span>
       <div class="m">${isTrue ? "" : `<span class="by"><span class="lbl lie">Lie by</span><b>${esc(author)}</b></span>`}
         <span class="lbl">${label}</span>${pickers.map(name => `<span class="tvvote">${esc(name)}</span>`).join("")}</div></div>
       ${isTrue ? `<span class="stamp green">True</span>` : ""}</li>`;

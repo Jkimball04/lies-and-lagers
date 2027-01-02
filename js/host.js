@@ -2,6 +2,7 @@
 // them up with the players' phones, the TV and the host's clicks. The game is saved after every change, so if this page
 // reloads, it picks up right where it left off.
 
+import { readBoxes } from "./answers.js";
 import { cleanName, draw, keepAwake, logoHTML, netMode, pageUrl, param, storage, throttled } from "./common.js";
 import { watchForCovers } from "./covers.js";
 import { categoryById, FRIENDS, loadDeck } from "./deck.js";
@@ -10,7 +11,7 @@ import {
   nextRound, playAgain, playerById, playerNamed, playerView, readAnswer, removePlayer, resumeGame, sendBack, setSkipped,
   startReading, startRound, startVoting, swapPrompt, toggleCorrect, tvView, writeAnswer,
 } from "./game.js";
-import { headerHTML, PAGES, resumeHTML, sideHTML, writingTag } from "./host-screens.js";
+import { headerHTML, PAGES, resumeHTML, sideHTML, typedHTML, writingTag } from "./host-screens.js";
 import { hostNet, tvChannel } from "./net.js";
 import { readPage, searchPages } from "./wiki.js";
 
@@ -105,7 +106,7 @@ const phonesChanged = () => refresh([], { mainToo: game.phase !== "pick" });
 // Somebody's typing. Only their words are updated, so the buttons on their card stay put for the host to press.
 function showTyping(pid) {
   const card = $(`.wcard[data-pid="${pid}"]`);
-  card.querySelector(".draft-text").textContent = game.round.entries[pid].text;
+  card.querySelector(".draft-text").innerHTML = typedHTML(pid);
   card.querySelector(".tag").outerHTML = writingTag(pid);
 }
 
@@ -228,21 +229,28 @@ function showDraft(draft) {
 function dealtDraft() {
   const dealt = dealtPrompt();
   if (!dealt) return null; // they've all been played
-  const { id, category, prompt, answer, say = [], source, image } = dealt;
+  const { id, category, prompt, answer, boxes = boxesFor(category), say = [], source, image } = dealt;
   return {
-    deckId: id, category, question: prompt, display: image ? "" : prompt, answer, say, source, sitOut: [],
+    deckId: id, category, question: prompt, display: image ? "" : prompt, answer, boxes, say, source, sitOut: [],
     image: image ? { ...image, covers: [...image.covers] } : null,
   };
 }
 
-const blankDraft = () => (
-  { deckId: null, category: FRIENDS.id, question: "", display: "", answer: "", say: [], source: null, sitOut: [], image: null });
+const blankDraft = () => ({
+  deckId: null, category: FRIENDS.id, question: "", display: "", answer: "", boxes: null, say: [], source: null, sitOut: [],
+  image: null,
+});
+
+// What a picture category's two answer boxes are called. The others only have one box.
+const boxesFor = category => categoryById(category).boxes ?? null;
 
 function startDraft() {
-  const { deckId, category, image, say, sitOut } = ui.draft;
-  const [question, answer, display] = [ui.draft.question, ui.draft.answer, ui.draft.display].map(text => text.trim());
-  if (!question || !answer) return toast("Fill in the question and the true answer first.");
-  const prompt = { deckId, category, question, display: image ? "" : display || question, answer, say, image };
+  const { deckId, category, answer, say, image, sitOut } = ui.draft;
+  const [question, display] = [ui.draft.question, ui.draft.display].map(text => text.trim());
+  const [first, second] = answer.split("\n").map(text => text.trim());
+  if (!question || !first) return toast("Fill in the question and the true answer first.");
+  const boxes = second ? ui.draft.boxes : null; // if the host leaves the second one blank, the players don't get it either
+  const prompt = { deckId, category, question, display: image ? "" : display || question, answer, boxes, say, image };
   startRound(prompt, sitOut.filter(playerById)); // (one of them may have left since)
   turnPage();
 }
@@ -253,6 +261,7 @@ function chooseCategory(id) {
   const written = draft.question.trim();
   if (!written || written === categoryById(draft.category).question) draft.question = categoryById(id).question;
   draft.category = id;
+  draft.boxes = boxesFor(id);
   drawMain();
 }
 
@@ -386,6 +395,7 @@ function onClick({ target, detail }) {
 function onInput({ target }) {
   const { field, sitout } = target.dataset;
   if (sitout) ui.draft.sitOut = Array.from(document.querySelectorAll("[data-sitout]:checked"), box => box.dataset.sitout);
+  else if (target.matches("[data-box]")) ui.draft.answer = readBoxes($("#main"));
   else if (field === "category") chooseCategory(target.value);
   else if (field) ui.draft[field] = target.value;
 }

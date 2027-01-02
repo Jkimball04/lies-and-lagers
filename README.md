@@ -17,6 +17,7 @@ Plain HTML, CSS and JavaScript modules: no framework, and nothing to build or in
 | `host.html`, `js/host.js`, `js/host-screens.js` | The host's laptop: `host.js` does what the buttons say, `host-screens.js` has the pages |
 | `tv.html`, `js/tv.js` | The TV |
 | `js/game.js` | The game itself: rounds, rules and points |
+| `js/answers.js` | The answer boxes (pictures have two, like a saint's name and what they're the patron saint of), and how answers read afterwards |
 | `js/deck.js`, `deck/deck.json` | The prompts, and dealing them at random |
 | `js/net.js` | Connecting the host, the phones and the TV |
 | `js/wiki.js`, `js/covers.js` | For prompts the host makes up: searching Wikipedia, and covering part of a picture |

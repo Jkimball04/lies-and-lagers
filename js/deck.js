@@ -8,8 +8,8 @@ const SEEN_KEY = "ll-seen";
 // For prompts the host makes up about somebody in the room. There are none of these in the deck.
 export const FRIENDS = { id: "friends", name: "Friends & Family", type: "text", question: "" };
 
-const categories = new Map(); // id -> { id, name, type: "text" or "picture", question }
-const prompts = new Map();    // id -> { id, category, prompt, answer, say, image, source }
+const categories = new Map(); // id -> { id, name, type: "text" or "picture", question, boxes }
+const prompts = new Map();    // id -> { id, category, prompt, answer, boxes, say, image, source }
 
 export async function loadDeck() {
   const response = await fetch("deck/deck.json", { cache: "no-cache" });

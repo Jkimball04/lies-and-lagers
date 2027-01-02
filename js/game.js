@@ -1,6 +1,7 @@
 // The game itself: who's playing, the rounds, the rules and the points. Nothing in here touches the page or the phones;
 // host.js does that.
 
+import { finishedAnswer } from "./answers.js";
 import { joinUrl, LIE_POINTS, MAX_ANSWER, randomText, TRUTH_POINTS, uid } from "./common.js";
 import { categoryById, deal, markSeen, promptById } from "./deck.js";
 
@@ -23,9 +24,10 @@ export const MAX_PLAYERS = 16;
 //   playedCats  the category of each round so far
 //   round       null between rounds, otherwise:
 //     id          a phone that's been asleep can tell from this that it's not the round it was typing for
-//     prompt      { deckId, category, question, display, image, answer, say }
+//     prompt      { deckId, category, question, display, image, answer, say, boxes }, where boxes is what the two answer
+//                 boxes are called, or null if there's only one
 //     sitOut      pids sitting this one out;  inRound: everyone else who was here when it started
-//     entries     pid -> { text, submitted, sentBack, correct }, what each player has written
+//     entries     pid -> { text, submitted, sentBack, correct }, what each player has written, with a line for each box
 //     list        the answers as the host reads them out: [{ n, author, text, isTrue }], shuffled and numbered from 1
 //     readIndex   which one is being read out
 //     votes       pid -> { n, skipped }, where n is the number of the answer they picked
@@ -153,7 +155,7 @@ export function cancelRound() {
 export function writeAnswer(pid, text, isFinal) {
   const entry = game.phase === "writing" && game.round.entries[pid];
   if (!entry || entry.submitted) return false;
-  entry.text = String(text ?? "").slice(0, MAX_ANSWER);
+  entry.text = String(text ?? "").slice(0, MAX_ANSWER + 1); // (1 more, for the line break between two boxes)
   if (isFinal && entry.text.trim()) Object.assign(entry, { submitted: true, sentBack: false });
   return true;
 }
@@ -171,11 +173,12 @@ export function toggleCorrect(pid) {
 
 export function startReading() {
   const { round } = game;
+  const { answer, boxes } = round.prompt;
   const answers = voters()
-    .map(pid => ({ author: pid, text: round.entries[pid].text.trim(), isTrue: false }))
+    .map(pid => ({ author: pid, text: finishedAnswer(round.entries[pid].text, boxes), isTrue: false }))
     .filter(a => a.text);
   for (const a of answers) round.entries[a.author].submitted = true; // time's up: what's typed is their answer
-  answers.push({ author: null, text: round.prompt.answer, isTrue: true });
+  answers.push({ author: null, text: finishedAnswer(answer, boxes), isTrue: true });
   round.list = shuffle(answers).map((a, i) => ({ n: i + 1, ...a }));
   round.readIndex = 0;
   goTo("reading");
@@ -258,7 +261,7 @@ export function playerView(pid) {
     else if (phase !== "scores") view.phase = "between";
   } else if (phase === "writing") {
     const entry = round.entries[pid];
-    view.answer = { text: entry.text, submitted: isIn(entry), sentBack: entry.sentBack };
+    view.answer = { text: entry.text, submitted: isIn(entry), sentBack: entry.sentBack, boxes: round.prompt.boxes ?? null };
   } else if (phase === "voting") {
     const vote = round.votes[pid];
     view.canVote = Boolean(vote) && !vote.skipped;

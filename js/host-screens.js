@@ -3,6 +3,7 @@
 //
 // `ui` is what's open on the host's page but isn't part of the game: see host.js.
 
+import { finishedAnswer, linesHTML } from "./answers.js";
 import {
   esc, joinUrl, listNames, logoHTML, markerHTML, pictureHTML, plural, qrSVG, rulesHTML, TRUTH_POINTS,
 } from "./common.js";
@@ -83,8 +84,11 @@ function questionBar() {
     ${image ? pictureHTML(image, { cls: "thumb" }) : ""}</div>`;
 }
 
+// The true answer, in its TOP SECRET folder.
+const trueAnswerHTML = ({ answer, boxes }) => `<p class="answer">${linesHTML(finishedAnswer(answer, boxes))}</p>`;
+
 // An answer's number, what it says, and who wrote it (or that it's the true one).
-const answerHTML = ({ n, text, isTrue, author }, truth = "★ TRUE") => `${markerHTML(n)}<span class="txt">${esc(text)}</span>
+const answerHTML = ({ n, text, isTrue, author }, truth = "★ TRUE") => `${markerHTML(n)}<span class="txt">${linesHTML(text)}</span>
   <span class="who">${isTrue ? `<b class="true">${truth}</b>` : esc(nameOf(author))}</span>`;
 
 const pickerTags = answer => pickersOf(answer)
@@ -118,7 +122,7 @@ function rules() {
     <p class="rules-total">${plural(game.rounds, "round")}. Most points wins.</p>
     <div class="panel"><p class="label">Also worth saying</p>
       <ul class="tips">
-        <li>Picture questions have two parts, like who it is <i>and</i> what they're known for. Answer both.</li>
+        <li>Picture questions have two boxes to fill in, like a saint's name <i>and</i> what they're the patron saint of.</li>
         <li>Spelling doesn't matter. Answers never go up on the screen before the vote, and you read them all out in your own words.</li>
         <li>Anyone who writes the real answer gets ${plural(TRUTH_POINTS, "point")} and skips the vote.
           You mark it correct while they're writing.</li>
@@ -158,12 +162,12 @@ function pictureEditor({ draft, editCovers }) {
 }
 
 function dealtPrompt(ui) {
-  const { category, image, question, say, answer, source } = ui.draft;
+  const { category, image, question, say, source } = ui.draft;
   return `<div class="panel"><p class="label">${esc(categoryName(category))}</p>
     ${image ? pictureEditor(ui) : ""}
     <p class="label">Read this out</p><p class="read">${esc(question)}</p>
     ${sayHTML(say)}
-    <p class="label">True answer</p><p class="answer">${esc(answer)}</p>
+    <p class="label">True answer</p>${trueAnswerHTML(ui.draft)}
     <p class="small muted">Source: <a href="${esc(source.url)}" target="_blank" rel="noopener">${esc(source.title)}</a></p>
     <div class="actions"><button class="btn ghost" data-act="swap">↻ Swap it</button>
       <button class="btn small ghost" data-act="custom">✎ Make your own</button>
@@ -171,7 +175,7 @@ function dealtPrompt(ui) {
 }
 
 function ownPrompt(ui) {
-  const { category, image, question, display, answer, sitOut } = ui.draft;
+  const { category, image, question, display, sitOut } = ui.draft;
   const options = allCategories().map(({ id, name }) =>
     `<option value="${id}" ${id === category ? "selected" : ""}>${esc(name)}</option>`).join("");
   const players = everyone().map(({ pid, name }) => `<label class="inline"><input type="checkbox" data-sitout="${pid}" ${
@@ -184,12 +188,23 @@ function ownPrompt(ui) {
       esc(question)}</textarea></label>
     ${image ? "" : `<label>What the TV shows <span class="muted">(leave blank to show the question)</span><textarea data-field="display" rows="2">${
       esc(display)}</textarea></label>`}
-    <label>True answer<textarea data-field="answer" rows="2" placeholder="Short and plain, the way a player would write it">${
-      esc(answer)}</textarea></label>
+    ${trueAnswerBoxes(ui.draft)}
     ${players ? `<p class="label" style="margin-top:1em">Sitting this round out <span class="muted">(like the person it's about)</span></p>
       <div class="sitout">${players}</div>` : ""}
     <div class="actions"><button class="btn ghost" data-act="back-to-dealt">◀ Use the dealt prompt</button>
       ${startButton()}</div></div>`;
+}
+
+// The host gets the same boxes as the players.
+function trueAnswerBoxes({ answer, boxes }) {
+  if (!boxes) {
+    return `<label>True answer<textarea data-box rows="2" placeholder="Short and plain, the way a player would write it">${
+      esc(answer)}</textarea></label>`;
+  }
+  const [first, second = ""] = answer.split("\n");
+  return `<label>True answer: ${esc(boxes[0])}<input data-box value="${esc(first)}"></label>
+    <label>${esc(boxes[1])} <span class="muted">(leave this blank to give players just one box)</span><textarea data-box rows="2">${
+      esc(second)}</textarea></label>`;
 }
 
 function wikipediaSearch({ words, searching, error, results, reading, page }) {
@@ -218,7 +233,7 @@ function writing() {
     <div class="panel readout"><div>
       <p class="label">${esc(categoryName(prompt.category))} · read this out</p><p class="read big">${esc(prompt.question)}</p>
       ${sayHTML(prompt.say)}
-      <p class="label">True answer <span class="muted">(keep it to yourself)</span></p><p class="answer">${esc(prompt.answer)}</p>
+      <p class="label">True answer <span class="muted">(keep it to yourself)</span></p>${trueAnswerHTML(prompt)}
       ${sitOut.length ? `<p class="small muted">Sitting out: ${esc(listNames(sitOut.map(nameOf)))}</p>` : ""}</div>
       ${prompt.image ? pictureHTML(prompt.image, { cls: "thumb" }) : ""}</div>
     <div class="cards">${inRound.map(writingCard).join("")}</div>
@@ -230,23 +245,26 @@ function writing() {
 }
 
 function writingCard(pid) {
-  const { text, submitted, correct } = game.round.entries[pid];
+  const { submitted, correct } = game.round.entries[pid];
   const name = esc(nameOf(pid));
   return `<div class="card wcard ${correct ? "correct" : ""}" data-pid="${pid}">
     <div class="wtop"><b>${name}</b>${writingTag(pid)}</div>
-    <p class="draft-text">${esc(text)}</p>
+    <p class="draft-text">${typedHTML(pid)}</p>
     <div class="wbtns"><button class="btn tiny ${correct ? "" : "ghost"}" data-act="mark-correct" data-pid="${pid}">${
       correct ? "Undo “correct”" : "Mark as correct"}</button>
       ${submitted && !correct ? `<button class="btn tiny ghost" data-act="send-back-answer" data-pid="${
         pid}" aria-label="Send back ${name}'s answer">↩ Send back</button>` : ""}</div></div>`;
 }
 
+// What they've typed so far, set out the way it'll be read.
+export const typedHTML = pid => linesHTML(finishedAnswer(game.round.entries[pid].text, game.round.prompt.boxes));
+
 export function writingTag(pid) {
   const { text, submitted, sentBack, correct } = game.round.entries[pid];
   if (correct) return `<span class="tag good">Marked correct · won't be read out</span>`;
   if (submitted) return `<span class="tag ok">✓ Sent</span>`;
   if (sentBack) return `<span class="tag warn">Sent back</span>`;
-  if (text) return `<span class="tag">typing…</span>`;
+  if (text.trim()) return `<span class="tag">typing…</span>`;
   return `<span class="tag">${game.players[pid].connected ? "nothing yet" : "not connected"}</span>`;
 }
 
@@ -293,7 +311,7 @@ function voting() {
 }
 
 function novotes() {
-  const rows = unpickedFakes().map(({ n, text, author }) => `<li class="ans">${markerHTML(n)}<span class="txt">${esc(text)}</span>
+  const rows = unpickedFakes().map(({ n, text, author }) => `<li class="ans">${markerHTML(n)}<span class="txt">${linesHTML(text)}</span>
     <span class="who"><b class="vname">${esc(nameOf(author))}</b></span></li>`).join("");
   return `<section class="novotes">${questionBar()}<h2>Nobody fell for… <span class="muted small">(showing on the TV)</span></h2>
     ${rows ? `<p class="muted">Read out whose answers these were. Nobody voted for them, so they score nothing for their fakes this round.</p>
